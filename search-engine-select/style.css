@@ -73,6 +73,16 @@
 
   &.in-split-view {
     right: calc(100% - var(--ses-pane-x) - var(--ses-pane-width));
+    max-width: calc(var(--ses-pane-width) / var(--ses-scale));
+    box-sizing: border-box;
+
+    #ses-drag-handle {
+      flex-shrink: 0;
+    }
+
+    #ses-engine-options {
+      max-width: max(120px, calc(var(--ses-pane-width) / var(--ses-scale) - 4px));
+    }
   }
 
   /* Hover and Active States */
@@ -197,6 +207,7 @@
     position: absolute;
     right: 0;
     width: 230px;
+    box-sizing: border-box;
     border-radius: var(--zenux-radius-m);
     max-height: 50vh;
     overflow-y: auto;

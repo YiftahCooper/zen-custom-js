@@ -20,6 +20,8 @@ const SearchEngineSwitcher = {
   _startY: 0,
   _initialTop: 0,
   _preferredTop: null,
+  _pane: null,
+  _positionTimer: null,
   _dragBounds: null,
   _dragMoved: false,
   _containerObserver: null,
@@ -41,6 +43,8 @@ const SearchEngineSwitcher = {
   },
 
   destroy() {
+    this._hide();
+    this._pane = null;
     this._container?.remove();
     this.removeEventListeners();
     this._container = null;
@@ -152,17 +156,16 @@ const SearchEngineSwitcher = {
   _show() {
     if (!this._container) return;
     if (this._dismissedBrowsers.has(gBrowser.selectedBrowser)) return;
-    const appearing = this._container.style.display !== "flex";
     this._container.style.display = "flex";
     this.updateSelectedEngineDisplay();
-    // The window may have changed size since the switcher was last shown.
-    if (appearing) this.applyPosition();
-    this.handleSplitOrGlance();
+    this.updatePosition();
   },
 
   _hide() {
     if (!this._container) return;
     this._container.style.display = "none";
+    this.cancelDrag();
+    clearTimeout(this._positionTimer);
     if (this._engineOptions) {
       this._engineOptions.style.display = "none";
       this._container.classList.remove("options-visible");
@@ -193,12 +196,11 @@ const SearchEngineSwitcher = {
   handleTabSelect() {
     this._hide();
     this.updateSwitcherVisibility();
-    this.handleSplitOrGlance();
     this.observeSelectedBrowser();
     // Zen fires GlanceOpen once the Glance animation has finished (handled in
     // attachEventListeners). The timer covers Zen versions without that event.
     if (gBrowser.selectedTab?.hasAttribute("zen-glance-tab")) {
-      setTimeout(() => this.updatePosition(), 500);
+      this.schedulePosition();
     }
   },
 
@@ -208,22 +210,11 @@ const SearchEngineSwitcher = {
     }
   },
 
-  handleSplitOrGlance() {
-    if (!this._container) return;
-
-    const isVerticalSplit =
-      window.gZenViewSplitter?.currentView >= 0 &&
-      window.gZenViewSplitter._data[window.gZenViewSplitter.currentView]?.gridType === "vsep";
-
-    const isGlance = gBrowser.selectedTab?.hasAttribute("zen-glance-tab");
-    if (!isVerticalSplit && !isGlance) {
-      this._container.style.removeProperty("--ses-pane-x");
-      this._container.style.removeProperty("--ses-pane-width");
-      this._container.classList.remove("in-split-view");
-      return;
+  schedulePosition() {
+    clearTimeout(this._positionTimer);
+    if (this._container?.style.display === "flex") {
+      this._positionTimer = setTimeout(() => this.updatePosition(), 500);
     }
-    this._container.classList.add("in-split-view");
-    this.updatePosition();
   },
 
   observeSelectedBrowser() {
@@ -244,21 +235,27 @@ const SearchEngineSwitcher = {
   },
 
   updatePosition() {
-    const activeBrowser = gBrowser.selectedBrowser;
-    if (
-      !activeBrowser ||
-      !this._container ||
-      !this._container.classList.contains("in-split-view")
-    ) {
-      this._container.style.removeProperty("--ses-pane-x");
-      this._container.style.removeProperty("--ses-pane-width");
-      return;
+    const container = this._container;
+    if (container?.style.display !== "flex") return;
+    // All split layouts can move the active page. Expanding a Glance can
+    // also change the browser's bounds without selecting another tab.
+    const inPane = window.gZenViewSplitter?.currentView >= 0 ||
+      gBrowser.selectedTab?.hasAttribute("zen-glance-tab");
+    const rect = inPane && gBrowser.selectedBrowser?.getBoundingClientRect();
+    this._dragBounds = null;
+    if (rect?.width && rect.height) {
+      this._pane = rect;
+      container.classList.add("in-split-view");
+      container.style.setProperty("--ses-pane-x", `${rect.x}px`);
+      container.style.setProperty("--ses-pane-width", `${rect.width}px`);
+    } else if (this._pane) {
+      this._pane = null;
+      container.classList.remove("in-split-view");
+      container.style.removeProperty("--ses-pane-x");
+      container.style.removeProperty("--ses-pane-width");
     }
-
-    const rect = activeBrowser.getBoundingClientRect();
-    if (!rect.width) return;
-    this._container.style.setProperty("--ses-pane-x", `${rect.x}px`);
-    this._container.style.setProperty("--ses-pane-width", `${rect.width}px`);
+    this.applyPosition();
+    if (this._engineOptions.style.display === "block") this.positionOptions();
   },
 
   async handleURLBarKey(event) {
@@ -327,13 +324,29 @@ const SearchEngineSwitcher = {
     this._container.classList.remove("options-visible");
   },
 
+  positionOptions() {
+    const rect = this._container.getBoundingClientRect();
+    if (!rect.height) return;
+    let above = rect.top - (this._pane?.top ?? 0);
+    let below = (this._pane?.bottom ?? window.innerHeight) - rect.bottom;
+    // A very short pane may not fit even two choices.
+    if (Math.max(above, below) < 96) {
+      above = rect.top;
+      below = window.innerHeight - rect.bottom;
+    }
+    // The list scales with the switcher. Leave room for its 8px margin.
+    const scale = rect.height / this._container.offsetHeight;
+    const height = Math.max(0, (Math.max(above, below) - 6) / scale - 8);
+    this._engineOptions.style.maxHeight = `min(50vh, ${height}px)`;
+    this._engineOptions.classList.toggle("popup-below", below > above);
+    this._engineOptions.classList.toggle("popup-above", above >= below);
+  },
+
   toggleOptions(event) {
     event.stopPropagation();
     const shouldOpen = this._engineOptions.style.display !== "block";
     if (shouldOpen) {
-      const containerRect = this._container.getBoundingClientRect();
-      this._engineOptions.classList.toggle("popup-below", containerRect.top < 220);
-      this._engineOptions.classList.toggle("popup-above", containerRect.top >= 220);
+      this.positionOptions();
       this._engineOptions.style.display = "block";
       this._container.classList.add("options-visible");
     } else {
@@ -355,7 +368,7 @@ const SearchEngineSwitcher = {
     PREFS.debugLog("Switcher dismissed for this tab.");
   },
 
-  // Limits for style.top that keep the whole switcher 10px inside the window.
+  // Limits for style.top that keep the whole switcher 10px inside the active pane.
   // The stylesheet centres the switcher on its top value (translateY(-50%)) and
   // scales it, so measure that offset instead of treating top as its top edge.
   // Returns null while the switcher has no size (hidden, e.g. in fullscreen).
@@ -363,8 +376,9 @@ const SearchEngineSwitcher = {
     const rect = this._container.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
     const shift = rect.top - this._container.offsetTop;
-    const min = 10 - shift;
-    return { min, max: Math.max(min, window.innerHeight - rect.height - 10 - shift) };
+    const min = (this._pane?.top ?? 0) + 10 - shift;
+    const bottom = this._pane?.bottom ?? window.innerHeight;
+    return { min, max: Math.max(min, bottom - rect.height - 10 - shift) };
   },
 
   // Show the remembered position, clamped to the current window. The saved
@@ -373,6 +387,9 @@ const SearchEngineSwitcher = {
   applyPosition() {
     if (!this._container || this._isDragging || this._container.style.display !== "flex") return;
     let top = this._preferredTop;
+    if (this._pane && top.endsWith("%")) {
+      top = `${this._pane.top + this._pane.height * parseFloat(top) / 100}px`;
+    }
     const px = /^(-?\d+(?:\.\d+)?)px$/.exec(top);
     if (px) {
       const bounds = this.topBounds();
@@ -423,6 +440,7 @@ const SearchEngineSwitcher = {
   startDrag(e) {
     if (e.button !== 0) return;
     e.preventDefault();
+    this.hideOptionsOnClickOutside();
     this._isDragging = true;
     this._container.classList.add("is-dragging");
     this._dragHandle.style.cursor = "grabbing";
@@ -445,6 +463,13 @@ const SearchEngineSwitcher = {
     newTop = Math.max(min, Math.min(newTop, max));
     if (newTop !== this._initialTop) this._dragMoved = true;
     this._container.style.top = `${newTop}px`;
+  },
+
+  cancelDrag() {
+    if (!this._isDragging) return;
+    this._dragMoved = false;
+    this.stopDrag();
+    this.applyPosition();
   },
 
   stopDrag() {
@@ -492,18 +517,15 @@ const SearchEngineSwitcher = {
     this._boundListeners.startDrag = this.startDrag.bind(this);
     this._boundListeners.doDrag = this.doDrag.bind(this);
     this._boundListeners.stopDrag = this.stopDrag.bind(this);
-    this._boundListeners.onSplitViewActivated = this.handleSplitOrGlance.bind(this);
-    this._boundListeners.onSplitViewDeactivated = this.handleSplitOrGlance.bind(this);
+    this._boundListeners.cancelDrag = this.cancelDrag.bind(this);
+    this._boundListeners.onSplitViewActivated = this.updatePosition.bind(this);
+    this._boundListeners.onSplitViewDeactivated = this.updatePosition.bind(this);
     this._boundListeners.onCompactModeToggled = this.updatePosition.bind(this);
-    this._boundListeners.onResize = () => {
-      this._dragBounds = null;
-      this.applyPosition();
-      this.updatePosition();
-    };
-    this._boundListeners.onGlanceOpen = this.handleSplitOrGlance.bind(this);
+    this._boundListeners.onResize = this.updatePosition.bind(this);
+    this._boundListeners.onGlanceOpen = this.updatePosition.bind(this);
     this._boundListeners.onTabClose = () => {
       this.updatePosition();
-      setTimeout(() => this.updatePosition(), 500);
+      this.schedulePosition();
     };
     this._resizeObserver = new ResizeObserver(() => this.updatePosition());
     this.observeSelectedBrowser();
@@ -515,7 +537,7 @@ const SearchEngineSwitcher = {
     // doesn't see, so clamp again after the new size has been drawn.
     this._sizeListener = addPrefListener(PREFS.SIZE, () => {
       this._dragBounds = null;
-      requestAnimationFrame(() => this.applyPosition());
+      requestAnimationFrame(() => this.updatePosition());
     });
     // Preference observers outlive the window, so remove this one when it closes.
     this._boundListeners.onUnload = () => {
@@ -542,6 +564,7 @@ const SearchEngineSwitcher = {
       this._boundListeners.onSplitViewDeactivated
     );
     window.addEventListener("ZenCompactMode:Toggled", this._boundListeners.onCompactModeToggled);
+    window.addEventListener("blur", this._boundListeners.cancelDrag);
     window.addEventListener("resize", this._boundListeners.onResize);
     window.addEventListener("GlanceOpen", this._boundListeners.onGlanceOpen);
   },
@@ -570,6 +593,7 @@ const SearchEngineSwitcher = {
       this._boundListeners.onSplitViewDeactivated
     );
     window.removeEventListener("ZenCompactMode:Toggled", this._boundListeners.onCompactModeToggled);
+    window.removeEventListener("blur", this._boundListeners.cancelDrag);
     window.removeEventListener("resize", this._boundListeners.onResize);
     window.removeEventListener("GlanceOpen", this._boundListeners.onGlanceOpen);
     window.removeEventListener("unload", this._boundListeners.onUnload);
