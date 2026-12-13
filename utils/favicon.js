@@ -57,9 +57,9 @@ export async function getSearchEngineIconURL(engine, size = 32) {
 
 /**
  * Shows a search engine's icon in an image element.
- * Asks the browser for the engine's own icon first and uses
- * `getSearchEngineFavicon()` only when there is none, so engines that ship an
- * icon don't cause a favicon request. Engine icons can be `moz-extension:` or
+ * If the browser has no icon, use a local magnifier. A favicon service
+ * would receive the hostname even for a private or local search engine.
+ * Engine icons can be `moz-extension:` or
  * `jar:` URLs, so pass a XUL `image` from `xulImage()`. A late answer is
  * ignored when the image was given another engine in the meantime or is no
  * longer in the document.
@@ -72,6 +72,6 @@ export function setSearchEngineIcon(img, engine, size = 32) {
   img._searchEngineIconToken = token;
   getSearchEngineIconURL(engine, size).then((url) => {
     if (img._searchEngineIconToken !== token || !img.isConnected) return;
-    img.setAttribute("src", url || getSearchEngineFavicon(engine));
+    img.setAttribute("src", url || "chrome://browser/skin/zen-icons/search-glass.svg");
   });
 }
