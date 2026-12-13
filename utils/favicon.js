@@ -57,7 +57,7 @@ export async function getSearchEngineIconURL(engine, size = 32) {
 
 /**
  * Shows a search engine's icon in an image element.
- * If the browser has no icon, use a local magnifier. A favicon service
+ * If the icon is missing or broken, use a local magnifier. A favicon service
  * would receive the hostname even for a private or local search engine.
  * Engine icons can be `moz-extension:` or
  * `jar:` URLs, so pass a XUL `image` from `xulImage()`. A late answer is
@@ -70,8 +70,18 @@ export async function getSearchEngineIconURL(engine, size = 32) {
 export function setSearchEngineIcon(img, engine, size = 32) {
   const token = {};
   img._searchEngineIconToken = token;
+  const fallback = "chrome://browser/skin/zen-icons/search-glass.svg";
+  const isCurrent = () => img._searchEngineIconToken === token && img.isConnected;
   getSearchEngineIconURL(engine, size).then((url) => {
-    if (img._searchEngineIconToken !== token || !img.isConnected) return;
-    img.setAttribute("src", url || "chrome://browser/skin/zen-icons/search-glass.svg");
+    if (!isCurrent()) return;
+    img.setAttribute("src", url || fallback);
+    // XUL images don't fire error events. Check the same URL in the owning window.
+    if (url && url !== fallback) {
+      const probe = new img.ownerDocument.defaultView.Image();
+      probe.onerror = () => {
+        if (isCurrent()) img.setAttribute("src", fallback);
+      };
+      probe.src = url;
+    }
   });
 }
