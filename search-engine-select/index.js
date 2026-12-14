@@ -11,6 +11,7 @@ const SearchEngineSwitcher = {
   _container: null,
   _engineSelect: null,
   _engineOptions: null,
+  _selectionFade: null,
   _dragHandle: null,
   _closeBtn: null,
   _dismissedBrowsers: new WeakSet(),
@@ -157,7 +158,8 @@ const SearchEngineSwitcher = {
     if (!this._container) return;
     if (this._dismissedBrowsers.has(gBrowser.selectedBrowser)) return;
     this._container.style.display = "flex";
-    this.updateSelectedEngineDisplay();
+    // Keep the old label until the switcher has folded away.
+    if (!this._selectionFade) this.updateSelectedEngineDisplay();
     this.updatePosition();
   },
 
@@ -166,10 +168,7 @@ const SearchEngineSwitcher = {
     this._container.style.display = "none";
     this.cancelDrag();
     clearTimeout(this._positionTimer);
-    if (this._engineOptions) {
-      this._engineOptions.style.display = "none";
-      this._container.classList.remove("options-visible");
-    }
+    this.hideOptionsOnClickOutside();
   },
 
   updateSelectedEngineDisplay() {
@@ -282,15 +281,14 @@ const SearchEngineSwitcher = {
     }
   },
 
-  async handleEngineClick(event, newEngine) {
+  handleEngineClick(event, newEngine) {
     event.preventDefault();
     event.stopPropagation();
 
+    if (this._selectionFade) return;
     if (newEngine.name === this._currentSearchInfo?.engine?.name) {
       PREFS.debugLog(`Clicked on same engine ('${newEngine.name}'). Closing menu.`);
-      this._engineOptions.style.display = "none";
-      this._container.classList.remove("options-visible");
-      return;
+      return this.closeAfterSelection(event.currentTarget);
     }
 
     if (!this._currentSearchInfo?.term) return;
@@ -309,19 +307,37 @@ const SearchEngineSwitcher = {
       where = "current tab";
     }
 
-    if (!where) {
-      this._engineOptions.style.display = "none";
-      this._container.classList.remove("options-visible");
-      return;
-    }
+    if (!where) return this.hideOptionsOnClickOutside();
 
     PREFS.debugLog(`Action: ${where}`);
-    if (await openLink(newUrl, where)) {
-      this.updateSelectedEngineDisplay();
+    this.closeAfterSelection(event.currentTarget);
+    // Start the search immediately. The location change supplies the next label.
+    return openLink(newUrl, where);
+  },
+
+  closeAfterSelection(option) {
+    const menu = this._engineOptions;
+    if (!menu.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      return this.hideOptionsOnClickOutside();
     }
 
-    this._engineOptions.style.display = "none";
+    const dy = menu.classList.contains("popup-above") ? 4 : -4;
+    let fade;
+    try {
+      fade = menu.animate([
+        { opacity: 1, transform: "translateY(0)" },
+        { opacity: 0, transform: `translateY(${dy}px)` },
+      ], { delay: 55, duration: 200, easing: "ease-in-out", fill: "both" });
+    } catch {
+      return this.hideOptionsOnClickOutside();
+    }
+    this._selectionFade = { fade, option, search: this._currentSearchInfo };
+    option.classList.add("is-picked");
+    menu.inert = true;
     this._container.classList.remove("options-visible");
+    fade.onfinish = fade.oncancel = () => {
+      if (this._selectionFade?.fade === fade) this.hideOptionsOnClickOutside();
+    };
   },
 
   positionOptions() {
@@ -344,18 +360,26 @@ const SearchEngineSwitcher = {
 
   toggleOptions(event) {
     event.stopPropagation();
-    const shouldOpen = this._engineOptions.style.display !== "block";
-    if (shouldOpen) {
-      this.positionOptions();
-      this._engineOptions.style.display = "block";
-      this._container.classList.add("options-visible");
-    } else {
-      this._engineOptions.style.display = "none";
-      this._container.classList.remove("options-visible");
-    }
+    if (this._selectionFade) this.hideOptionsOnClickOutside();
+    else if (this._engineOptions.style.display === "block") return this.hideOptionsOnClickOutside();
+    this.positionOptions();
+    this._engineOptions.style.display = "block";
+    this._container.classList.add("options-visible");
   },
 
-  hideOptionsOnClickOutside() {
+  hideOptionsOnClickOutside(event) {
+    if (this._selectionFade) {
+      // Ignore the click that follows the mousedown on the chosen row.
+      if (event) return;
+      const { fade, option, search } = this._selectionFade;
+      this._selectionFade = null;
+      fade.cancel();
+      this._engineOptions.inert = false;
+      option.classList.remove("is-picked");
+      if (search !== this._currentSearchInfo && this._container.style.display === "flex") {
+        this.updateSelectedEngineDisplay();
+      }
+    }
     this._engineOptions.style.display = "none";
     this._container.classList.remove("options-visible");
   },

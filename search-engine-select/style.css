@@ -55,7 +55,8 @@
 
     &:hover,
     &.is-dragging,
-    &.options-visible {
+    &.options-visible,
+    &:has(> #ses-engine-options[inert]) {
       opacity: 1;
     }
   }
@@ -66,7 +67,8 @@
 
     &:hover,
     &.is-dragging,
-    &.options-visible {
+    &.options-visible,
+    &:has(> #ses-engine-options[inert]) {
       opacity: 1;
     }
   }
@@ -239,7 +241,8 @@
         background-color: var(--zenux-surface-hover);
       }
 
-      &[data-current="true"] {
+      &[data-current="true"]:not([inert] *),
+      &.is-picked {
         background: var(--zenux-accent-soft);
         border-color: var(--zenux-accent-border);
         font-weight: 600;
@@ -294,6 +297,14 @@
     #ses-close-btn {
       right: 4px !important;
       left: unset !important;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #search-engine-switcher-container {
+    &, #ses-engine-select, #ses-engine-select span, #ses-drag-handle, #ses-close-btn {
+      transition: none !important;
     }
   }
 }
